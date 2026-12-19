@@ -1,4 +1,6 @@
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import {
   compileRequest,
   decompileCuneiform,
@@ -21,7 +23,7 @@ interface ChatCompletionRequest {
 
 export function startProxyServer(
   port = Number(process.env.CUNEIBRIDGE_PORT ?? 8787),
-  upstreamBase = process.env.CUNEIBRIDGE_UPSTREAM ?? "http://127.0.0"
+  upstreamBase = process.env.CUNEIBRIDGE_UPSTREAM ?? "http://localhost:11434/v1"
 ): http.Server {
   const profile = resolveCapabilityProfile(upstreamBase);
 
@@ -67,7 +69,20 @@ export function startProxyServer(
       });
     }
 
+    // Seed assistant turn with "(" so small/3B models lock onto S-expressions on token #1
+    const usePrefill = profile.mode === "strict_gbnf" || profile.mode === "structured_api";
+    if (usePrefill && messages[messages.length - 1]?.role !== "assistant") {
+      messages.push({ role: "assistant", content: "(" });
+    }
+
     const upstreamUrl = `${upstreamBase.replace(/\/$/, "")}/chat/completions`;
+    const gbnfPath = path.resolve("grammar/cuneibridge.gbnf");
+    const attachGrammar =
+      profile.supportsGrammarConstrainedDecoding &&
+      !upstreamBase.includes("11434") &&
+      fs.existsSync(gbnfPath);
+    const extraFields = attachGrammar ? { grammar: fs.readFileSync(gbnfPath, "utf8") } : {};
+
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
@@ -80,7 +95,7 @@ export function startProxyServer(
       upstreamRes = await fetch(upstreamUrl, {
         method: "POST",
         headers,
-        body: JSON.stringify({ ...payload, messages }),
+        body: JSON.stringify({ ...extraFields, ...payload, messages }),
       });
     } catch (err) {
       res.writeHead(502, { "Content-Type": "application/json" });
@@ -88,7 +103,6 @@ export function startProxyServer(
       return;
     }
 
-    // Non-streaming JSON response
     if (!payload.stream) {
       const data = (await upstreamRes.json()) as Record<string, unknown>;
       const choices = Array.isArray(data.choices) ? (data.choices as Array<Record<string, unknown>>) : [];
@@ -96,7 +110,8 @@ export function startProxyServer(
       const msg = firstChoice?.message as { content?: string } | undefined;
 
       if (msg && typeof msg.content === "string") {
-        const telemetry = decompileCuneiform(msg.content);
+        const fullRaw = usePrefill && !msg.content.trimStart().startsWith("(") ? `(${msg.content}` : msg.content;
+        const telemetry = decompileCuneiform(fullRaw);
         msg.content = telemetry.decodedMarkdown;
         data.cuneibridge_xray = telemetry;
       }
@@ -106,7 +121,6 @@ export function startProxyServer(
       return;
     }
 
-    // Streaming SSE response with incremental AST decoding
     res.writeHead(upstreamRes.status, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
@@ -119,6 +133,7 @@ export function startProxyServer(
     }
 
     const streamer = new StreamingParser();
+    if (usePrefill) streamer.feed("(");
     const decoder = new TextDecoder();
     let sseBuffer = "";
 
@@ -173,7 +188,7 @@ export function startProxyServer(
   });
 
   server.listen(port, "127.0.0.1", () => {
-    console.log(`[cuneibridge-proxy] Listening on http://127.0.0.1:${port}/v1`);
+    console.log(`[cuneibridge-proxy] Listening on http://localhost:${port}/v1`);
     console.log(`[cuneibridge-proxy] Upstream: ${upstreamBase} (${profile.mode})`);
   });
 

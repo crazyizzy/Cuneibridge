@@ -34,13 +34,20 @@ const PRECEDENCE: Record<string, number> = {
   "^": 5,
 };
 
+const ALIAS_MAP: Record<string, string> = {
+  DIV: "/",
+  MUL: "*",
+  ADD: "+",
+  SUB: "-",
+  "==": "=",
+};
+
 function stripInnerMath(s: string): string {
   return s.replace(/\$/g, "");
 }
 
 export function estimateBpeTokens(text: string): number {
   if (!text) return 0;
-  // Heuristic calibrated against o200k_base / Llama-3 BPE splits
   const chunks = text.match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}]|\s+/gu) ?? [];
   let tokens = 0;
   for (const chunk of chunks) {
@@ -49,7 +56,6 @@ export function estimateBpeTokens(text: string): number {
     } else if (/^[\p{L}\p{N}]+$/u.test(chunk)) {
       tokens += Math.max(1, Math.ceil(chunk.length / 4));
     } else {
-      // Non-ASCII math symbols typically encode as 1-2 tokens
       tokens += chunk.charCodeAt(0) > 127 ? 2 : 1;
     }
   }
@@ -65,8 +71,9 @@ export function formatExpr(node: ASTNode, inMath = false, parentPrec = 0): strin
     case "Boolean":
       return node.value ? (inMath ? "\\text{true}" : "`true`") : (inMath ? "\\text{false}" : "`false`");
     case "Symbol": {
-      const tex = DOMAIN_SYMBOLS[node.name];
-      if (!tex) return node.name;
+      const cleanName = node.name.replace(/^\$+/, "");
+      const tex = DOMAIN_SYMBOLS[cleanName];
+      if (!tex) return cleanName;
       return inMath ? tex : `$${tex}$`;
     }
     case "Prose":
@@ -74,7 +81,7 @@ export function formatExpr(node: ASTNode, inMath = false, parentPrec = 0): strin
     case "List":
       return `[${node.elements.map((el) => formatExpr(el, inMath, 0)).join(", ")}]`;
     case "SExpr": {
-      const op = node.opcode;
+      const op = ALIAS_MAP[node.opcode] ?? node.opcode;
 
       if ((op === "∀" || op === "∃") && node.args.length >= 2) {
         const first = formatExpr(node.args[0]!, true, 0);
@@ -101,11 +108,10 @@ export function formatExpr(node: ASTNode, inMath = false, parentPrec = 0): strin
             ? "\\ge"
             : op;
 
-        // Implicit algebraic multiplication: (* 5 x) -> 5x, (* (- x 2) (- x 3)) -> (x - 2)(x - 3)
         if (op === "*" && node.args.length === 2) {
           const [left, right] = node.args;
           if (left?.type === "Number" && right?.type === "Symbol" && !DOMAIN_SYMBOLS[right.name]) {
-            const term = `${left.raw}${right.name}`;
+            const term = `${left.raw}${right.name.replace(/^\$+/, "")}`;
             return myPrec < parentPrec ? `(${term})` : term;
           }
           if (left?.type === "SExpr" && right?.type === "SExpr") {
@@ -119,7 +125,6 @@ export function formatExpr(node: ASTNode, inMath = false, parentPrec = 0): strin
         }
 
         const renderedArgs = node.args.map((arg, idx) => {
-          // Right-associative / non-associative right child needs +1 precedence guard
           const childPrec = idx > 0 && (op === "-" || op === "/" || op === "^") ? myPrec + 1 : myPrec;
           return formatExpr(arg, true, childPrec);
         });

@@ -45,7 +45,8 @@ export function buildSystemHeader(mode: CapabilityMode = "structured_api"): stri
       "OUTPUT_CODEC: CUNEIBRIDGE_V1 (GBNF_ENFORCED)",
       "OPCODES: DEF LET REQ STEP IFF MAP CHK ALT LOOP ERR SYN RET",
       "OPS: ∀ ∃ ⇒ ∴ ≡ := = != < > <= >= + - * / ^ ∈ ℝ ℤ ℕ",
-      "EMIT ONLY VALID S-EXPRESSIONS. NO PROSE.",
+      "EMIT ONLY VALID S-EXPRESSIONS. NO PROSE. USE / * + - = (NOT DIV/==). NO $ ON VARS. EVALUATE ARITHMETIC STEP-BY-STEP BEFORE RET.",
+      "EX: (DEF x ℝ) (STEP (= (+ (* 2 x) 3) 11) (= (* 2 x) 8)) (LET x (/ 8 2)) (STEP x 4) (CHK (= (+ (* 2 4) 3) 11) TRUE) (RET 4)",
     ].join("\n");
   }
 

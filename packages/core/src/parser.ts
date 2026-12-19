@@ -70,7 +70,12 @@ export function autoRepair(raw: string): { text: string; repaired: boolean } {
   return { text: fixed, repaired };
 }
 
+const CUNEIFORM_OPCODE_RE = /\((DEF|LET|REQ|STEP|IFF|MAP|CHK|ALT|LOOP|ERR|SYN|RET)\b/;
+
 export function parseCuneiform(raw: string, allowRepair = true): ParseResult {
+  if (!CUNEIFORM_OPCODE_RE.test(raw)) {
+    return { nodes: raw.trim() ? [{ type: "Prose", text: raw }] : [], repaired: false };
+  }
   const { text, repaired } = allowRepair ? autoRepair(raw) : { text: raw, repaired: false };
   const tokens = tokenize(text, !allowRepair);
   let pos = 0;

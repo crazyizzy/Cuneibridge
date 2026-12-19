@@ -72,3 +72,10 @@ test("input compressor strips filler and trailing conjunctions", () => {
   const compiled = compileRequest("Please solve for all x in real numbers and show all your work.");
   assert.equal(compiled.compressedUserPrompt, "solve ∀ x ∈ ℝ.");
 });
+
+test("non-cuneiform LaTeX prose passes through untouched without splitting words", () => {
+  const latexProse = "Solve \\(3x + 7 = 22\\) to get \\[x = 5\\].";
+  const res = decompileCuneiform(latexProse);
+  assert.equal(res.astStatus, "PASSTHROUGH");
+  assert.equal(res.decodedMarkdown, latexProse);
+});
