@@ -1,0 +1,8 @@
+{
+  "name": "@cuneibridge/benchmark",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "bench": "python3 bench_tokens.py"
+  }
+}

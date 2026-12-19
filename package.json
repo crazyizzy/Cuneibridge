@@ -1,0 +1,17 @@
+{
+  "name": "cuneibridge",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node --test packages/core/src/test.ts",
+    "demo": "node packages/core/src/demo.ts",
+    "cli": "node packages/cli-dsh/src/cli.ts",
+    "serve": "node packages/cli-dsh/src/cli.ts serve",
+    "mcp": "node packages/mcp-server/src/index.ts",
+    "build:ext": "node packages/extension/build.mjs"
+  }
+}

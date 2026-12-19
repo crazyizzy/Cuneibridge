@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Cuneibridge X-Ray Codec",
+  "version": "0.1.0",
+  "description": "Real-time S-expression + Unicode math AST decompiler and token telemetry HUD for LLMs.",
+  "permissions": ["activeTab", "storage"],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://claude.ai*",
+        "https://chatgpt.com*",
+        "https://google.com*"
+      ],
+      "js": ["src/content.ts"],
+      "css": ["src/hud.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

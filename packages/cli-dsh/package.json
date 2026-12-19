@@ -1,0 +1,11 @@
+{
+  "name": "@cuneibridge/cli-dsh",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "cuneibridge": "./src/cli.ts"
+  },
+  "dependencies": {
+    "@cuneibridge/core": "workspace:*"
+  }
+}
