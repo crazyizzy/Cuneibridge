@@ -14,6 +14,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: node --test packages/core/src/test.ts
-      - run: node packages/core/src/demo.ts
-      - run: node packages/extension/build.mjs
+      - name: Run Unit Tests
+        run: node --test packages/core/src/test.ts
+      - name: Run Streaming Proof Demo
+        run: node packages/core/src/demo.ts
+      - name: Build Core ESM Package
+        run: node packages/core/build.mjs
+      - name: Bundle Manifest V3 Extension
+        run: node packages/extension/build.mjs
