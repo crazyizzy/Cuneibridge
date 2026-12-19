@@ -103,6 +103,15 @@ export function parseCuneiform(raw: string, allowRepair = true): ParseResult {
         if (head?.kind === "RPAREN") pos += 1;
         return null;
       }
+      if (head.kind === "LPAREN") {
+        // Nested opening paren inside head position still counts toward recursion depth
+        const inner = parseExpr(depth + 1);
+        while (pos < tokens.length && tokens[pos]?.kind !== "RPAREN") {
+          parseExpr(depth + 1);
+        }
+        if (tokens[pos]?.kind === "RPAREN") pos += 1;
+        return inner;
+      }
       pos += 1;
       const opName = head.value;
       const args: ASTNode[] = [];
