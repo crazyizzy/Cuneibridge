@@ -15,7 +15,7 @@ jobs:
         with:
           node-version: "24"
       - name: Run Unit Tests
-        run: node --test packages/core/src/test.ts
+        run: node --test --test-reporter=spec packages/core/src/test.ts
       - name: Run Streaming Proof Demo
         run: node packages/core/src/demo.ts
       - name: Build Core ESM Package
