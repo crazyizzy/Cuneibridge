@@ -1,0 +1,22 @@
+<svg xmlns="http://w3.org" viewBox="0 0 120 120" width="120" height="120" fill="none">
+  <defs>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD166"/>
+      <stop offset="100%" stop-color="#F5A623"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0099CC"/>
+      <stop offset="100%" stop-color="#00E5FF"/>
+    </linearGradient>
+  </defs>
+  <rect width="120" height="120" rx="24" fill="#090A0F"/>
+  <rect x="3" y="3" width="114" height="114" rx="21" stroke="#F5A623" stroke-opacity="0.35" stroke-width="1.5"/>
+  <!-- Left S-Expr Parenthesis & Stylus Wedge -->
+  <path d="M40 24 C23 42, 23 78, 40 96" stroke="url(#cyanGrad)" stroke-width="5.5" stroke-linecap="round"/>
+  <polygon points="36,46 58,60 36,74 43,60" fill="url(#goldGrad)"/>
+  <!-- Right S-Expr Parenthesis & Opposing Stylus Wedge -->
+  <path d="M80 24 C97 42, 97 78, 80 96" stroke="url(#cyanGrad)" stroke-width="5.5" stroke-linecap="round"/>
+  <polygon points="84,46 62,60 84,74 77,60" fill="url(#goldGrad)"/>
+  <!-- Center Bridge Beam -->
+  <line x1="47" y1="60" x2="73" y2="60" stroke="#00E5FF" stroke-width="3" stroke-linecap="round"/>
+</svg>

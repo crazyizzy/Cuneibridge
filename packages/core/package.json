@@ -1,10 +1,34 @@
 {
   "name": "@cuneibridge/core",
   "version": "0.1.0",
+  "description": "Bidirectional LLM reasoning codec: compiles prompts and deterministically decompiles S-expression + Unicode math ASTs into Markdown/LaTeX in real time.",
+  "license": "MIT",
   "type": "module",
-  "main": "./src/index.ts",
+  "main": "./dist/index.js",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./src/index.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "keywords": [
+    "llm",
+    "compiler",
+    "s-expression",
+    "ast",
+    "reasoning",
+    "compression",
+    "gbnf",
+    "mcp"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "prepublishOnly": "node build.mjs"
   }
 }
