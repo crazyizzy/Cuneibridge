@@ -9,6 +9,8 @@ import {
   StreamingParser,
 } from "../../core/src/index.ts";
 
+const MAX_BODY_BYTES = 1024 * 1024;
+
 interface ChatMessage {
   role: string;
   content: string;
@@ -26,8 +28,25 @@ export function startProxyServer(
   upstreamBase = process.env.CUNEIBRIDGE_UPSTREAM ?? "http://localhost:11434/v1"
 ): http.Server {
   const profile = resolveCapabilityProfile(upstreamBase);
+  const requiredApiKey = process.env.CUNEIBRIDGE_API_KEY?.trim();
 
   const server = http.createServer(async (req, res) => {
+    const origin = req.headers.origin;
+    if (origin && !origin.startsWith("http://localhost") && !origin.startsWith("http://127.0.0.1")) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Forbidden cross-origin request" }));
+      return;
+    }
+
+    if (requiredApiKey) {
+      const auth = req.headers.authorization ?? "";
+      if (auth !== `Bearer ${requiredApiKey}`) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
+    }
+
     if (req.method === "GET" && req.url === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ status: "ok", mode: profile.mode, upstream: upstreamBase }));
@@ -41,8 +60,17 @@ export function startProxyServer(
     }
 
     const bodyChunks: Buffer[] = [];
+    let totalBytes = 0;
     for await (const chunk of req) {
-      bodyChunks.push(Buffer.from(chunk));
+      const buf = Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > MAX_BODY_BYTES) {
+        res.writeHead(413, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Payload too large (max 1 MB)" }));
+        req.destroy();
+        return;
+      }
+      bodyChunks.push(buf);
     }
 
     let payload: ChatCompletionRequest;
@@ -54,9 +82,15 @@ export function startProxyServer(
       return;
     }
 
-    const messages = Array.isArray(payload.messages) ? [...payload.messages] : [];
-    const lastUserIdx = messages.map((m) => m.role).lastIndexOf("user");
+    const messages = Array.isArray(payload.messages)
+      ? payload.messages.filter((m) => m && typeof m.role === "string" && typeof m.content === "string")
+      : [];
 
+    while (messages.length > 0 && messages[messages.length - 1]?.role === "assistant") {
+      messages.pop();
+    }
+
+    const lastUserIdx = messages.map((m) => m.role).lastIndexOf("user");
     if (lastUserIdx !== -1 && messages[lastUserIdx]) {
       const compiled = compileRequest(messages[lastUserIdx]!.content, profile.mode);
       messages[lastUserIdx] = {
@@ -69,9 +103,8 @@ export function startProxyServer(
       });
     }
 
-    // Seed assistant turn with "(" so small/3B models lock onto S-expressions on token #1
     const usePrefill = profile.mode === "strict_gbnf" || profile.mode === "structured_api";
-    if (usePrefill && messages[messages.length - 1]?.role !== "assistant") {
+    if (usePrefill) {
       messages.push({ role: "assistant", content: "(" });
     }
 
@@ -86,7 +119,7 @@ export function startProxyServer(
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
-    if (req.headers.authorization) {
+    if (req.headers.authorization && !requiredApiKey) {
       headers.Authorization = req.headers.authorization;
     }
 

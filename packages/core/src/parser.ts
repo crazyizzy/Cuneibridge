@@ -1,6 +1,9 @@
 import { tokenize } from "./lexer.ts";
 import { isOpcode, type Opcode } from "./opcodes.ts";
 
+export const MAX_AST_DEPTH = 32;
+export const MAX_STREAM_BUFFER_BYTES = 65536;
+
 export type ASTNode =
 
   | { readonly type: "SExpr"; readonly opcode: Opcode | string; readonly args: readonly ASTNode[]; readonly isKnownOpcode: boolean }
@@ -15,6 +18,8 @@ export interface ParseResult {
   readonly nodes: ASTNode[];
   readonly repaired: boolean;
 }
+
+const CUNEIFORM_OPCODE_RE = /\((DEF|LET|REQ|STEP|IFF|MAP|CHK|ALT|LOOP|ERR|SYN|RET)\b/;
 
 export function autoRepair(raw: string): { text: string; repaired: boolean } {
   let repaired = false;
@@ -39,6 +44,10 @@ export function autoRepair(raw: string): { text: string; repaired: boolean } {
     if (inString) continue;
 
     if (ch === "(" || ch === "[") {
+      if (stack.length >= MAX_AST_DEPTH) {
+        repaired = true;
+        break;
+      }
       stack.push(ch);
     } else if (ch === ")") {
       if (stack[stack.length - 1] === "(") {
@@ -70,17 +79,20 @@ export function autoRepair(raw: string): { text: string; repaired: boolean } {
   return { text: fixed, repaired };
 }
 
-const CUNEIFORM_OPCODE_RE = /\((DEF|LET|REQ|STEP|IFF|MAP|CHK|ALT|LOOP|ERR|SYN|RET)\b/;
-
 export function parseCuneiform(raw: string, allowRepair = true): ParseResult {
   if (!CUNEIFORM_OPCODE_RE.test(raw)) {
     return { nodes: raw.trim() ? [{ type: "Prose", text: raw }] : [], repaired: false };
   }
+
   const { text, repaired } = allowRepair ? autoRepair(raw) : { text: raw, repaired: false };
   const tokens = tokenize(text, !allowRepair);
   let pos = 0;
 
-  const parseExpr = (): ASTNode | null => {
+  const parseExpr = (depth: number): ASTNode | null => {
+    if (depth > MAX_AST_DEPTH) {
+      throw new RangeError(`AST nesting depth exceeded maximum of ${MAX_AST_DEPTH}`);
+    }
+
     const tok = tokens[pos];
     if (!tok) return null;
 
@@ -95,7 +107,7 @@ export function parseCuneiform(raw: string, allowRepair = true): ParseResult {
       const opName = head.value;
       const args: ASTNode[] = [];
       while (pos < tokens.length && tokens[pos]?.kind !== "RPAREN") {
-        const arg = parseExpr();
+        const arg = parseExpr(depth + 1);
         if (arg) args.push(arg);
       }
       if (tokens[pos]?.kind === "RPAREN") {
@@ -113,7 +125,7 @@ export function parseCuneiform(raw: string, allowRepair = true): ParseResult {
       pos += 1;
       const elements: ASTNode[] = [];
       while (pos < tokens.length && tokens[pos]?.kind !== "RBRACK") {
-        const el = parseExpr();
+        const el = parseExpr(depth + 1);
         if (el) elements.push(el);
       }
       if (tokens[pos]?.kind === "RBRACK") {
@@ -132,7 +144,7 @@ export function parseCuneiform(raw: string, allowRepair = true): ParseResult {
 
   const nodes: ASTNode[] = [];
   while (pos < tokens.length) {
-    const node = parseExpr();
+    const node = parseExpr(0);
     if (node) nodes.push(node);
   }
 
@@ -146,7 +158,14 @@ export class StreamingParser {
 
   public feed(chunk: string): ASTNode[] {
     this.buffer += chunk;
-    this.rawHistory += chunk;
+    if (this.rawHistory.length < MAX_STREAM_BUFFER_BYTES * 4) {
+      this.rawHistory += chunk;
+    }
+
+    if (this.buffer.length > MAX_STREAM_BUFFER_BYTES) {
+      return this.flush();
+    }
+
     const emitted: ASTNode[] = [];
 
     while (this.buffer.length > 0) {
@@ -194,7 +213,7 @@ export class StreamingParser {
     this.buffer = "";
     if (!remaining) return [];
 
-    if (!remaining.includes("(")) {
+    if (!CUNEIFORM_OPCODE_RE.test(remaining)) {
       return [{ type: "Prose", text: remaining }];
     }
 
@@ -232,8 +251,10 @@ export class StreamingParser {
       }
       if (inString) continue;
 
-      if (ch === "(") depth += 1;
-      else if (ch === ")") {
+      if (ch === "(") {
+        depth += 1;
+        if (depth > MAX_AST_DEPTH) return i;
+      } else if (ch === ")") {
         depth -= 1;
         if (depth === 0) return i;
       }

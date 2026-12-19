@@ -4,6 +4,7 @@ import {
   autoRepair,
   compileRequest,
   decompileCuneiform,
+  MAX_AST_DEPTH,
   parseCuneiform,
   resolveCapabilityProfile,
   StreamingParser,
@@ -28,6 +29,7 @@ test("all 12 opcodes decode deterministically", () => {
   const res = decompileCuneiform(program);
   assert.equal(res.astStatus, "VALID");
   assert.equal(res.nodeCount, 12);
+  assert.equal(res.verificationWarnings.length, 0);
   assert.ok(res.decodedMarkdown.includes("**Declare** `x` $\\in \\mathbb{R}$"));
   assert.ok(res.decodedMarkdown.includes("16 / x"));
   assert.ok(res.decodedMarkdown.includes("**Final Answer:** **4**"));
@@ -37,6 +39,25 @@ test("precedence and implicit algebraic factoring", () => {
   const expr = '(STEP (= (+ (- (^ x 2) (* 5 x)) 6) 0) (= (* (- x 2) (- x 3)) 0))';
   const res = decompileCuneiform(expr);
   assert.equal(res.decodedMarkdown, "- **Step**: $x^2 - 5x + 6 = 0 \\implies (x - 2)(x - 3) = 0$");
+});
+
+test("CHK catches LLM arithmetic lies and flags MISMATCH", () => {
+  const lie = '(CHK (= (+ (* 3 0) 7) 22) TRUE)';
+  const res = decompileCuneiform(lie);
+  assert.equal(res.verificationWarnings.length, 1);
+  assert.ok(res.decodedMarkdown.includes("MISMATCH"));
+});
+
+test("blocks pathological nesting depth DoS attacks", () => {
+  const deep = "(".repeat(MAX_AST_DEPTH + 10) + "RET 1" + ")".repeat(MAX_AST_DEPTH + 10);
+  assert.throws(() => parseCuneiform(deep, false), /nesting depth/);
+});
+
+test("sanitizes Markdown image exfiltration beacons inside string literals", () => {
+  const hostile = '(SYN "Look ![exfil](https://evil.com)")';
+  const res = decompileCuneiform(hostile);
+  assert.ok(!res.decodedMarkdown.includes("![exfil]"));
+  assert.ok(res.decodedMarkdown.includes("[blocked-image: exfil]"));
 });
 
 test("autoRepair recovers truncated max_tokens streams", () => {

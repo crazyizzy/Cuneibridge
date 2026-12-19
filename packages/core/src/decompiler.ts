@@ -13,6 +13,7 @@ export interface XRayTelemetry {
   readonly compressionRatioPercent: number;
   readonly astStatus: ASTStatus;
   readonly nodeCount: number;
+  readonly verificationWarnings: readonly string[];
 }
 
 const PRECEDENCE: Record<string, number> = {
@@ -46,6 +47,12 @@ function stripInnerMath(s: string): string {
   return s.replace(/\$/g, "");
 }
 
+function sanitizeText(s: string): string {
+  return s
+    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, "[blocked-image: $1]")
+    .replace(/\$/g, "\\$");
+}
+
 export function estimateBpeTokens(text: string): number {
   if (!text) return 0;
   const chunks = text.match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}]|\s+/gu) ?? [];
@@ -62,10 +69,51 @@ export function estimateBpeTokens(text: string): number {
   return tokens;
 }
 
+export function evaluateGroundTruth(node: ASTNode): number | boolean | null {
+  if (node.type === "Number") return Number.isFinite(node.value) ? node.value : null;
+  if (node.type === "Boolean") return node.value;
+  if (node.type !== "SExpr") return null;
+
+  const op = ALIAS_MAP[node.opcode] ?? node.opcode;
+  const vals = node.args.map(evaluateGroundTruth);
+  if (vals.some((v) => v === null)) return null;
+
+  const nums = vals as number[];
+  switch (op) {
+    case "+":
+      return nums.length >= 2 ? nums.reduce((a, b) => a + b, 0) : null;
+    case "-":
+      if (nums.length === 1) return -nums[0]!;
+      return nums.length >= 2 ? nums.slice(1).reduce((a, b) => a - b, nums[0]!) : null;
+    case "*":
+      return nums.length >= 2 ? nums.reduce((a, b) => a * b, 1) : null;
+    case "/":
+      if (nums.length !== 2 || nums[1] === 0) return null;
+      return nums[0]! / nums[1]!;
+    case "^":
+      if (nums.length !== 2) return null;
+      return Math.pow(nums[0]!, nums[1]!);
+    case "=":
+      return nums.length === 2 ? Math.abs(nums[0]! - nums[1]!) < 1e-9 : null;
+    case "!=":
+      return nums.length === 2 ? Math.abs(nums[0]! - nums[1]!) >= 1e-9 : null;
+    case "<":
+      return nums.length === 2 ? nums[0]! < nums[1]! : null;
+    case ">":
+      return nums.length === 2 ? nums[0]! > nums[1]! : null;
+    case "<=":
+      return nums.length === 2 ? nums[0]! <= nums[1]! : null;
+    case ">=":
+      return nums.length === 2 ? nums[0]! >= nums[1]! : null;
+    default:
+      return null;
+  }
+}
+
 export function formatExpr(node: ASTNode, inMath = false, parentPrec = 0): string {
   switch (node.type) {
     case "String":
-      return `"${node.value}"`;
+      return `"${sanitizeText(node.value)}"`;
     case "Number":
       return node.value < 0 && inMath && parentPrec >= 4 ? `(${node.raw})` : node.raw;
     case "Boolean":
@@ -77,7 +125,7 @@ export function formatExpr(node: ASTNode, inMath = false, parentPrec = 0): strin
       return inMath ? tex : `$${tex}$`;
     }
     case "Prose":
-      return node.text;
+      return sanitizeText(node.text);
     case "List":
       return `[${node.elements.map((el) => formatExpr(el, inMath, 0)).join(", ")}]`;
     case "SExpr": {
@@ -145,20 +193,25 @@ export function formatExpr(node: ASTNode, inMath = false, parentPrec = 0): strin
   }
 }
 
-export function renderNodeMarkdown(node: ASTNode): string {
-  if (node.type === "Prose") return node.text;
+export function renderNodeMarkdown(node: ASTNode, warnings?: string[]): string {
+  if (node.type === "Prose") return sanitizeText(node.text);
   if (node.type !== "SExpr") return formatExpr(node, false, 0);
 
   const a = node.args;
   const f = (idx: number, inMath = true): string => (a[idx] ? formatExpr(a[idx]!, inMath, 0) : "?");
 
   switch (node.opcode) {
-    case "DEF":
+    case "DEF": {
+      if (a.length > 2) {
+        const rest = a.slice(1).map((x) => stripInnerMath(formatExpr(x, true, 0))).join(" ");
+        return `- **Declare** \`${f(0, false)}\`: $${rest}$`;
+      }
       return `- **Declare** \`${f(0, false)}\` $\\in ${stripInnerMath(f(1, true))}$`;
+    }
     case "LET":
       return `- **Let** \`${f(0, false)}\` $= ${f(1, true)}$`;
     case "REQ":
-      return `- **Guard**: require $${f(0, true)}$${a[1] ? ` (else \`${a[1].type === "String" ? a[1].value : f(1, false)}\`)` : ""}`;
+      return `- **Guard**: require $${f(0, true)}$${a[1] ? ` (else \`${a[1].type === "String" ? sanitizeText(a[1].value) : f(1, false)}\`)` : ""}`;
     case "STEP":
       return a.length >= 2
         ? `- **Step**: $${f(0, true)} \\implies ${f(1, true)}$`
@@ -167,16 +220,27 @@ export function renderNodeMarkdown(node: ASTNode): string {
       return `- **Equivalence**: $${f(0, true)} \\iff ${f(1, true)}$`;
     case "MAP":
       return `- **Map** \`${f(0, false)}\` over ${f(1, false)}`;
-    case "CHK":
-      return `- **Verify**: $${f(0, true)}$ ${a[1] ? `→ ${f(1, false)}` : "✓"}`;
+    case "CHK": {
+      const exprNode = a[0];
+      const claimedNode = a[1];
+      const truth = exprNode ? evaluateGroundTruth(exprNode) : null;
+      const claimed = claimedNode ? evaluateGroundTruth(claimedNode) : null;
+
+      if (truth !== null && claimed !== null && truth !== claimed) {
+        const warn = `CHK arithmetic mismatch: ${f(0, false)} evaluated to ${String(truth)}, model claimed ${String(claimed)}`;
+        warnings?.push(warn);
+        return `- **Verify**: $${f(0, true)}$ → ✗ **MISMATCH** (actual: \`${String(truth)}\`, claimed: \`${String(claimed)}\`)`;
+      }
+      return `- **Verify**: $${f(0, true)}$ ${claimedNode ? `→ ${f(1, false)}` : "✓"}`;
+    }
     case "ALT":
       return `- **Case**: if $${f(0, true)}$ then $${f(1, true)}$${a[2] ? ` else $${f(2, true)}$` : ""}`;
     case "LOOP":
       return `- **Loop** \`${f(0, false)}\` from $${f(1, true)}$ to $${f(2, true)}$: ${a.slice(3).map((x) => formatExpr(x, true, 0)).join("; ")}`;
     case "ERR":
-      return `- **Error**: \`${a[0]?.type === "String" ? a[0].value : f(0, false)}\``;
+      return `- **Error**: \`${a[0]?.type === "String" ? sanitizeText(a[0].value) : f(0, false)}\``;
     case "SYN":
-      return `> **Synthesis:** ${a[0]?.type === "String" ? a[0].value : a.map((x) => formatExpr(x, false, 0)).join(" ")}`;
+      return `> **Synthesis:** ${a[0]?.type === "String" ? sanitizeText(a[0].value) : a.map((x) => formatExpr(x, false, 0)).join(" ")}`;
     case "RET":
       return `\n**Final Answer:** **${f(0, false)}**`;
     default:
@@ -190,7 +254,8 @@ export function decompileNodes(
   repaired = false
 ): XRayTelemetry {
   const hasSExpr = nodes.some((n) => n.type === "SExpr");
-  const decodedMarkdown = nodes.map(renderNodeMarkdown).join("\n").trim();
+  const verificationWarnings: string[] = [];
+  const decodedMarkdown = nodes.map((n) => renderNodeMarkdown(n, verificationWarnings)).join("\n").trim();
 
   const estimatedRawChars = rawCuneiform.length;
   const estimatedExpandedChars = Math.max(estimatedRawChars, decodedMarkdown.length);
@@ -217,6 +282,7 @@ export function decompileNodes(
     compressionRatioPercent,
     astStatus,
     nodeCount: nodes.length,
+    verificationWarnings,
   };
 }
 
